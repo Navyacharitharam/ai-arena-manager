@@ -1,0 +1,29 @@
+{
+  "name": "maven-js-test-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Maven-driven JavaScript unit tests with Jest.",
+  "main": "ui.js",
+  "type": "module",
+  "scripts": {
+    "test": "jest"
+  },
+  "devDependencies": {
+    "@babel/preset-env": "^7.24.4",
+    "babel-jest": "^29.7.0",
+    "jest": "^29.7.0"
+  },
+  "jest": {
+    "moduleDirectories": [
+      "node_modules",
+      "src/main/webapp/js"
+    ],
+    "testMatch": [
+      "**/__tests__/**/*.js?(x)",
+      "**/?(*.)+(spec|test).js?(x)"
+    ],
+    "transform": {
+      "\\.js$": "babel-jest"
+    }
+  }
+}
