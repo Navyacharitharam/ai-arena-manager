@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Arena Tournament Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --primary-blue: #1a73e8;
+            --primary-green: #34a853;
+            --secondary-gray: #f8f9fa;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--secondary-gray);
+        }
+        .btn-primary {
+            background-color: var(--primary-blue);
+            color: white;
+            transition: background-color 0.2s;
+        }
+        .btn-primary:hover {
+            background-color: #155bb5;
+        }
+        .contest-card {
+            background-color: white;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+        }
+        .round-column {
+            min-width: 300px; /* Ensure readability */
+        }
+    </style>
+</head>
+<body class="p-8">
+    <div class="container mx-auto">
+        <h1 class="text-4xl font-extrabold mb-10 text-gray-800">Tournament Management Console</h1>
+
+        <!-- Status Box -->
+        <div id="status-box" class="mb-6 p-4 rounded-lg hidden" role="alert">
+            <p id="status-message" class="font-medium"></p>
+        </div>
+
+        <!-- Configuration Section -->
+        <div class="bg-white p-6 rounded-xl shadow-lg mb-10">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">1. Configure Tournament</h2>
+            <form id="config-form" class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                <div>
+                    <label for="name" class="block text-sm font-medium text-gray-700">Tournament Name</label>
+                    <input type="text" id="name" required value="Sample Tourney"
+                           class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2">
+                </div>
+                <div>
+                    <label for="numRounds" class="block text-sm font-medium text-gray-700">Rounds (N)</label>
+                    <input type="number" id="numRounds" required min="1" value="3"
+                           class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2">
+                </div>
+                <div>
+                    <label for="initialEntrants" class="block text-sm font-medium text-gray-700">Initial Entrants (X)</label>
+                    <input type="number" id="initialEntrants" required min="2" value="8"
+                           class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2">
+                </div>
+                <div>
+                    <label for="maxContestantsPerMatch" class="block text-sm font-medium text-gray-700">Contestants per Match (Y)</label>
+                    <input type="number" id="maxContestantsPerMatch" required min="2" value="2"
+                           class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2">
+                </div>
+                <div>
+                    <label for="advancingContestants" class="block text-sm font-medium text-gray-700">Advancing (Z)</label>
+                    <input type="number" id="advancingContestants" required min="1" value="1"
+                           class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2">
+                </div>
+                <div class="md:col-span-5 flex justify-end space-x-4">
+                    <button type="submit" id="generate-button"
+                            class="btn-primary py-2 px-6 rounded-lg text-sm font-medium shadow-md transition-colors duration-200">
+                        Generate Bracket
+                    </button>
+                    <!-- New Save Button -->
+                    <button type="button" id="save-button" onclick="handleSave(event)" disabled
+                            class="py-2 px-6 rounded-lg text-sm font-medium shadow-md transition-colors duration-200 bg-green-500 text-white hover:bg-green-600">
+                        Save Tournament Changes
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Bracket Visualization Section -->
+        <div id="bracket-view" class="bg-white p-6 rounded-xl shadow-lg">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">2. Bracket Structure</h2>
+            <p id="tourney-id-display" class="text-sm text-gray-500 mb-4"></p>
+            
+            <div id="bracket-container" class="flex flex-row overflow-x-auto space-x-6 pb-4">
+                <p id="bracket-placeholder" class="text-gray-500 italic">Configure the tournament above and click "Generate Bracket" to see the structure.</p>
+                <!-- Rounds will be generated here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const TOURNEY_API_BASE = '/arena-manager/api/tourney'; 
+        const PROBLEM_API_BASE = '/arena-manager/api/problem'; 
+        const statusBox = document.getElementById('status-box');
+        const statusMessage = document.getElementById('status-message');
+        const configForm = document.getElementById('config-form');
+        const bracketContainer = document.getElementById('bracket-container');
+        const tourneyIdDisplay = document.getElementById('tourney-id-display');
+        const saveButton = document.getElementById('save-button');
+        
+        let currentTournament = null;
+        let availableProblemIds = []; 
+        const FALLBACK_PROBLEM_IDS = ['P1-Sorting', 'P2-Maze', 'P3-Pathing', 'P4-Search', 'P5-Heuristic'];
+
+        function showStatus(message, type = 'success') {
+            statusMessage.textContent = message;
+            statusBox.className = `mb-6 p-4 rounded-lg border ${type === 'success' ? 'bg-green-100 border-green-400 text-green-700' : type === 'error' ? 'bg-red-100 border-red-400 text-red-700' : 'bg-yellow-100 border-yellow-400 text-yellow-700'} fade-in`;
+            statusBox.classList.remove('hidden');
+            setTimeout(() => statusBox.classList.add('hidden'), 5000);
+        }
+
+        async function callApi(method, path, body = null, baseUrl = TOURNEY_API_BASE) {
+            const options = { 
+                method, 
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'sessionId': 'testSession' // Mock session ID
+                } 
+            };
+            const url = baseUrl + path;
+
+            if (body) {
+                options.body = JSON.stringify(body);
+            }
+
+            try {
+                const response = await fetch(url, options);
+                const data = await response.json();
+                
+                if (response.ok && data.success) {
+                    return data;
+                } else {
+                    throw new Error(data.message || `API Error: ${response.status}`);
+                }
+            } catch (error) {
+                showStatus(`API Request Failed (${path}): ${error.message}`, 'error');
+                return null;
+            }
+        }
+        
+        /**
+         * Fetches ALL problems from the problem library for debugging purposes.
+         */
+        async function fetchProblemList() {
+            // Use the /list endpoint from the ProblemManagerResource.
+            const response = await callApi('GET', '/list', null, PROBLEM_API_BASE);
+
+            if (response && response.success && response.data && response.data.length > 0) {
+                
+                // DEBUGGING CHANGE: Filter removed. Use ALL problems.
+                availableProblemIds = response.data.map(p => p.problemId);
+                
+                if (availableProblemIds.length > 0) {
+                    showStatus(`Successfully loaded ${availableProblemIds.length} problems (all statuses).`, 'success');
+                } else {
+                    availableProblemIds = FALLBACK_PROBLEM_IDS;
+                    showStatus('Warning: Problem list was empty. Using mock data.', 'pending');
+                }
+            } else {
+                availableProblemIds = FALLBACK_PROBLEM_IDS;
+                // If the fetch fails or returns empty, use mock data and show a warning
+                showStatus('Warning: Could not fetch problems from server. Using mock data.', 'pending');
+            }
+        }
+
+        // --- Tournament Saving Helper ---
+
+        /**
+         * Sends the current local tournament object to the server for persistence (PUT request).
+         */
+        async function saveCurrentTournament(message = "Changes saved successfully.") {
+            if (!currentTournament) return;
+            saveButton.disabled = true;
+
+            showStatus("Saving tournament structure...", 'pending');
+            
+            // PUT to update the existing tournament object
+            const response = await callApi('PUT', `/${currentTournament.tourneyId}`, currentTournament);
+
+            if (response && response.success) {
+                currentTournament = response.data;
+                showStatus(message, 'success');
+            } else {
+                showStatus("Failed to save tournament changes.", 'error');
+            }
+            saveButton.disabled = false;
+        }
+
+        async function handleSave(e) {
+            e.preventDefault();
+            await saveCurrentTournament("Tournament changes explicitly saved.");
+        }
+
+        // --- Contest Management ---
+
+        /**
+         * Assigns a problem to all contests in a specific round and saves the tournament.
+         */
+        async function handleRoundProblemSelection(event, tourneyId, roundNumber) {
+            const problemId = event.target.value;
+            showStatus(`Assigning problem ${problemId} to all contests in Round ${roundNumber}...`, 'pending');
+            
+            const tourney = currentTournament;
+            const roundIndex = roundNumber - 1;
+            
+            if (tourney && tourney.bracketStructure.rounds[roundIndex]) {
+                const targetRound = tourney.bracketStructure.rounds[roundIndex];
+                
+                // 1. Apply changes locally
+                targetRound.contests.forEach(contest => {
+                    contest.problemId = problemId; // Apply problem to all contests in the round
+                });
+
+                currentTournament = tourney; 
+                
+                renderBracket(currentTournament); 
+
+                // 2. Persist the entire tournament object with the new problem ID
+                await saveCurrentTournament(`Problem ${problemId} assigned to Round ${roundNumber} and changes saved.`);
+
+            } else {
+                showStatus(`Error: Round ${roundNumber} not found locally.`, 'error');
+            }
+        }
+
+        /**
+         * Renders the problem selector for an entire round.
+         */
+        function renderRoundProblemSelector(round) {
+            // Find the problem ID assigned to this round (assume the first contest holds the truth)
+            const currentProblemId = round.contests.length > 0 ? round.contests[0].problemId : '';
+            
+            let options = availableProblemIds.map(id => 
+                `<option value="${id}" ${currentProblemId === id ? 'selected' : ''}>${id}</option>`
+            ).join('');
+            
+            const defaultValue = currentProblemId || 'Select Problem';
+
+            return `
+                <div class="mb-4">
+                    <label class="block text-sm font-semibold text-gray-700">Round Problem:</label>
+                    <select 
+                        class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 text-sm focus:ring-primary-blue focus:border-primary-blue"
+                        data-round-number="${round.roundNumber}"
+                        onchange="window.handleRoundProblemSelection(event, currentTournament.tourneyId, ${round.roundNumber})"
+                    >
+                        <option value="" disabled ${!currentProblemId ? 'selected' : ''}>${defaultValue}</option>
+                        ${options}
+                    </select>
+                </div>
+            `;
+        }
+
+        function renderContest(roundNumber, contest) {
+            // Problem selection is now done at the round level, display the assigned problem
+            const problemDisplay = contest.problemId 
+                ? `<p class="text-xs text-blue-600 mt-1">Problem: <strong>${contest.problemId}</strong></p>` 
+                : '<p class="text-xs text-gray-500 mt-1">Problem: Not Assigned</p>';
+            
+            const winnerDisplay = contest.winnerId ? `<p class="text-xs text-primary-green mt-1">Winner: ${contest.winnerId}</p>` : '';
+            const entrantDisplay = contest.entrantIds && contest.entrantIds.length > 0 
+                ? contest.entrantIds.join(', ')
+                : 'TBD';
+
+            return `
+                <div class="contest-card p-4 mb-4">
+                    <p class="text-xs font-semibold text-gray-500">Contest ID: ${contest.contestId.substring(0, 8)}...</p>
+                    <p class="text-sm font-medium mb-2">Entrants: <span class="text-gray-600">${entrantDisplay}</span></p>
+                    ${problemDisplay}
+                    ${winnerDisplay}
+                </div>
+            `;
+        }
+        
+        function renderRound(round) {
+            const roundSelectorHtml = renderRoundProblemSelector(round);
+            const contestHtml = round.contests.map(c => renderContest(round.roundNumber, c)).join('');
+
+            return `
+                <div class="round-column flex-shrink-0 bg-gray-100 p-4 rounded-xl border border-gray-300" data-round="${round.roundNumber}">
+                    <h3 class="text-lg font-bold mb-4 text-gray-700 border-b pb-2">${round.roundName}</h3>
+                    ${roundSelectorHtml}
+                    ${contestHtml}
+                </div>
+            `;
+        }
+
+        function renderBracket(tournament) {
+            bracketContainer.innerHTML = '';
+            tourneyIdDisplay.textContent = `Tournament ID: ${tournament.tourneyId}`;
+
+            if (tournament.bracketStructure && tournament.bracketStructure.rounds) {
+                tournament.bracketStructure.rounds.forEach(round => {
+                    bracketContainer.appendChild(htmlToElement(renderRound(round)));
+                });
+            }
+        }
+
+        // --- Core Functions ---
+
+        async function handleGenerate(e) {
+            e.preventDefault();
+
+            const data = {
+                name: document.getElementById('name').value,
+                numRounds: parseInt(document.getElementById('numRounds').value),
+                initialEntrants: parseInt(document.getElementById('initialEntrants').value),
+                maxContestantsPerMatch: parseInt(document.getElementById('maxContestantsPerMatch').value),
+                advancingContestants: parseInt(document.getElementById('advancingContestants').value)
+            };
+            
+            // Simple Validation
+            if (data.initialEntrants < data.maxContestantsPerMatch) {
+                showStatus("Initial entrants must be greater than or equal to contestants per match.", 'error');
+                return;
+            }
+            if (data.advancingContestants >= data.maxContestantsPerMatch) {
+                showStatus("Advancing contestants (Z) must be less than contestants per match (Y).", 'error');
+                return;
+            }
+
+            showStatus(`Generating bracket for '${data.name}'...`, 'pending');
+
+            const response = await callApi('POST', '/create', data);
+
+            if (response && response.success) {
+                currentTournament = response.data;
+                renderBracket(currentTournament);
+                showStatus(`Tournament '${data.name}' created successfully. Now save your changes.`);
+                saveButton.disabled = false; // Enable save after initial creation
+            }
+        }
+        
+        // --- Utility ---
+        function htmlToElement(html) {
+            const template = document.createElement('template');
+            template.innerHTML = html.trim();
+            return template.content.firstChild;
+        }
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', () => {
+            configForm.addEventListener('submit', handleGenerate);
+            
+            // Expose the handler globally for the onchange event in the dynamically generated HTML
+            window.handleRoundProblemSelection = handleRoundProblemSelection; 
+            window.handleSave = handleSave;
+            
+            // Load problem IDs before the user configures the tournament
+            fetchProblemList();
+        });
+    </script>
+</body>
+</html>
