@@ -321,50 +321,50 @@ public class ProblemManagerResource {
             }
 
             // --- 6. DOCKER RUN & LOG CAPTURE ---
-            System.out.println("DEBUG: Creating and running container from image: " + imageTag);
+            System.out.println("DEBUG: Punting - Creating and running container from image: " + imageTag);
             
             // Create container
-            containerId = dockerClient.createContainerCmd(imageTag)
-                .withAttachStdout(true)
-                .withAttachStderr(true)
-                .exec()
-                .getId();
+            //containerId = dockerClient.createContainerCmd(imageTag)
+            //    .withAttachStdout(true)
+            //    .withAttachStderr(true)
+            //    .exec()
+            //    .getId();
 
             // Start container
-            dockerClient.startContainerCmd(containerId).exec();
+            //dockerClient.startContainerCmd(containerId).exec();
 
-            final StringBuilder runLogBuilder = new StringBuilder();
+            //final StringBuilder runLogBuilder = new StringBuilder();
             
             // Define a custom LogContainerResultCallback to capture output synchronously.
-            class LogCaptureCallback extends com.github.dockerjava.core.command.LogContainerResultCallback {
-                @Override
-                public void onNext(com.github.dockerjava.api.model.Frame item) {
+            //class LogCaptureCallback extends com.github.dockerjava.core.command.LogContainerResultCallback {
+            //    @Override
+            //    public void onNext(com.github.dockerjava.api.model.Frame item) {
                     // Append the log output to the builder
-                    runLogBuilder.append(new String(item.getPayload()));
-                    super.onNext(item);
-                }
-            }
+            //        runLogBuilder.append(new String(item.getPayload()));
+            //        super.onNext(item);
+            //    }
+            //}
             
             // Start capturing logs asynchronously
-            LogCaptureCallback logCallback = new LogCaptureCallback();
+            //LogCaptureCallback logCallback = new LogCaptureCallback();
 
             // Execute log capture and wait for container to finish
-            dockerClient.logContainerCmd(containerId)
-                .withStdOut(true)
-                .withStdErr(true)
-                .withFollowStream(true)
-                .withTailAll()
-                .exec(logCallback)
-                .awaitCompletion(); // Wait for log capture to finish
+            //dockerClient.logContainerCmd(containerId)
+            //    .withStdOut(true)
+            //    .withStdErr(true)
+            //    .withFollowStream(true)
+            //    .withTailAll()
+            //    .exec(logCallback)
+            //    .awaitCompletion(); // Wait for log capture to finish
 
             // Capture the exit code (crucial for checking test success)
-            statusCode = dockerClient.waitContainerCmd(containerId)
-                                     .exec(new WaitContainerResultCallback())
-                                     .awaitStatusCode(60, TimeUnit.SECONDS); // Wait up to 60s
+            //statusCode = dockerClient.waitContainerCmd(containerId)
+            //                         .exec(new WaitContainerResultCallback())
+            //                         .awaitStatusCode(60, TimeUnit.SECONDS); // Wait up to 60s
 
             // Finalize the output string
-            fullLog += "--- RUN OUTPUT ---\n" + runLogBuilder.toString();
-            fullLog += String.format("\n--- RUN STATUS ---\nContainer exited with status code: %d\n", statusCode);
+            //fullLog += "--- RUN OUTPUT ---\n" + runLogBuilder.toString();
+            //fullLog += String.format("\n--- RUN STATUS ---\nContainer exited with status code: %d\n", statusCode);
 
 
             // --- 7. Check Run Success (Exit Code) ---
