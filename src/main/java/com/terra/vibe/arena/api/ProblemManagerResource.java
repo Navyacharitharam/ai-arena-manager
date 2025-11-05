@@ -1,15 +1,15 @@
 package com.terra.vibe.arena.api;
 
-import com.terra.vibe.arena.pojo.ResponseObject;
-import com.terra.vibe.arena.pojo.SourceProblem; 
-import com.terra.vibe.arena.tester.DockerfileBuilder;
-import com.terra.vibe.arena.persistence.ProblemPersistence;
-
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.core.DockerClientBuilder;
 import com.github.dockerjava.api.model.BuildResponseItem;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.core.command.WaitContainerResultCallback;
+import com.terra.vibe.arena.persistence.ProblemPersistence;
+import com.terra.vibe.arena.pojo.ResponseObject;
+import com.terra.vibe.arena.pojo.SourceProblem;
+import com.terra.vibe.arena.tester.DockerfileBuilder;
+import com.terra.vibe.arena.tester.ZipExploder;
 import com.github.dockerjava.core.command.BuildImageResultCallback;
 import com.github.dockerjava.core.async.ResultCallbackTemplate;
 import com.github.dockerjava.api.command.LogContainerCmd;
@@ -32,7 +32,6 @@ import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -73,6 +72,63 @@ public class ProblemManagerResource {
         return output.toString();
     }
     // ------------------------------------------
+
+    /**
+     * Determines the effective root path of the extracted problem files, 
+     * accounting for potential single-directory wrapping and ignoring common system files.
+     * It iteratively drills down through single-directory wrappers until it finds a Dockerfile 
+     * or a directory with multiple relevant contents.
+     * @param initialExplodedDir The path to the folder where the zip was initially extracted (e.g., /problems/id/problem_name).
+     * @return The effective directory containing the Dockerfile or the most likely root context.
+     * @throws IOException 
+     */
+    private java.nio.file.Path findEffectiveDockerContext(java.nio.file.Path initialExplodedDir) throws IOException {
+    	java.nio.file.Path currentPath = initialExplodedDir;
+        
+        System.out.println("DEBUG: Starting effective context search from: " + initialExplodedDir);
+
+        if (!Files.exists(currentPath)) {
+            System.out.println("DEBUG: Initial path does not exist, returning: " + currentPath);
+            return currentPath;
+        }
+
+        // Loop to drill down as long as we keep finding a single directory wrapper
+        while (Files.isDirectory(currentPath)) {
+            
+            // If the Dockerfile is here, this is the context we need.
+            if (Files.exists(currentPath.resolve("Dockerfile"))) {
+                System.out.println("DEBUG: Found Dockerfile, setting effective path: " + currentPath);
+                return currentPath;
+            }
+
+            try (Stream<java.nio.file.Path> entries = Files.list(currentPath)) {
+                
+                // CRITICAL FIX: Filter out system/metadata files.
+                List<java.nio.file.Path> content = entries
+                    .filter(p -> !p.getFileName().toString().equals("."))
+                    .filter(p -> !p.getFileName().toString().equals(".."))
+                    .filter(p -> !p.getFileName().toString().equals(".metadata.json")) 
+                    .filter(p -> !p.getFileName().toString().startsWith(".")) // Ignore .DS_Store, .git, etc.
+                    .filter(p -> !p.getFileName().toString().equals("__MACOSX")) // Specifically ignore the macOS resource fork directory
+                    .filter(p -> !p.getFileName().toString().equals("Thumbs.db")) // Specifically ignore Windows thumbnail cache
+                    .toList();
+
+                // If there is exactly one *relevant* entry and it is a directory, drill down.
+                if (content.size() == 1 && Files.isDirectory(content.get(0))) {
+                    currentPath = content.get(0);
+                    System.out.println("DEBUG: Drill down to single wrapped directory: " + currentPath);
+                } else {
+                    // Otherwise, stop here. This directory contains multiple items or non-directory items.
+                    System.out.println("DEBUG: Stopped drilling down. Relevant content size: " + content.size() + ". Path: " + currentPath);
+                    break;
+                }
+            }
+        }
+        
+        // If we exited the loop, currentPath is the most likely effective context.
+        System.out.println("DEBUG: Final effective context determined as: " + currentPath);
+        return currentPath;
+    }
 
 
     /**
@@ -140,10 +196,67 @@ public class ProblemManagerResource {
     @Path("/test/{problemId}")
     @Produces(MediaType.APPLICATION_JSON)
     public ResponseObject<String> testSourceProblem(@PathParam("problemId") String problemId) {
-        
+
         java.nio.file.Path problemDir = Paths.get(problemRootPath, problemId);
-        java.nio.file.Path problemDockerPath = problemDir.resolve("Dockerfile");
-        java.nio.file.Path mergedDockerPath = problemDir.resolve("Dockerfile.arena");
+        ResponseObject<String> ro;
+        ZipExploder ze = null; // Initialize to null for better finally block safety
+
+        // --- Load metadata and construct correct ZIP path ---
+        SourceProblem problem;
+        try {
+            problem = persistence.findSourceProblem(problemId);
+            if (problem == null) {
+                return new ResponseObject<>(null, false, "Error: Problem metadata not found for ID " + problemId);
+            }
+        } catch (IOException e) {
+            return new ResponseObject<>(null, false, "Error reading problem metadata: " + e.getMessage());
+        }
+        
+        // Construct the correct, full path to the ZIP file (it's inside problemDir)
+        java.nio.file.Path zipFileLocation = problemDir.resolve(problem.zipFileName);
+        ze = new ZipExploder(zipFileLocation.toString());
+        // --- END: ZIP path setup ---
+        
+        try {
+            // 1. Explode the ZIP file (now using the correct path)
+            ze.explodeZip();
+            
+            // 2. Execute Docker build and run
+            ro = executeDockerBuildRun(problemId);
+            
+        } catch (Exception e) {
+        	ro = new ResponseObject<>();
+        	ro.success = false;
+        	ro.data = e.getLocalizedMessage();
+        	ro.message = "Testing failed due to an error during explosion or Docker execution: " + e.getMessage();
+        } finally {
+            if (ze != null) {
+                // Ensure the cleanup is always called, even if an exception occurred during explosion/docker
+                try {
+                    ze.deleteExplodedFiles(); // Re-enabled deletion
+                } catch (IOException e) { 
+                    System.err.println("Cleanup failed for problem " + problemId + ": " + e.getMessage());
+                    e.printStackTrace();
+                }
+            }
+        }
+        return ro;
+    }
+    
+    private ResponseObject<String> executeDockerBuildRun(String problemId) throws Exception {        
+        java.nio.file.Path problemDir = Paths.get(problemRootPath, problemId);
+
+        SourceProblem problem = persistence.findSourceProblem(problemId);
+        String explodedDirName = problem.zipFileName.replace(".zip", "");
+        java.nio.file.Path outerExplodedDir = problemDir.resolve(explodedDirName);
+        
+        // Find the *effective* context path (handling nested directories)
+        // This will now drill down multiple levels if necessary.
+        java.nio.file.Path effectiveDockerContextPath = findEffectiveDockerContext(outerExplodedDir);
+
+        // Resolve paths relative to the effective context
+        java.nio.file.Path problemDockerPath = effectiveDockerContextPath.resolve("Dockerfile");
+        java.nio.file.Path mergedDockerPath = effectiveDockerContextPath.resolve("Dockerfile.arena");
         
         String imageTag = "arena-problem-" + problemId.replace("-", "");
         String fullLog = "";
@@ -151,8 +264,10 @@ public class ProblemManagerResource {
         Integer statusCode = null;
 
         try {
+            // Check for Dockerfile in the effective context path
             if (!Files.exists(problemDockerPath)) {
-                return new ResponseObject<>(null, false, "Error: Dockerfile not found in problem directory.");
+                return new ResponseObject<>(null, false, 
+                    "Error: Dockerfile not found in effective directory: " + effectiveDockerContextPath.toString());
             }
             
             // 1. Read problem Dockerfile content
@@ -162,6 +277,7 @@ public class ProblemManagerResource {
             String mergedContent = DockerfileBuilder.mergeDockerfiles(problemDockerContent);
             
             // 3. Save the merged Dockerfile (Dockerfile.arena)
+            // Note: The merged Dockerfile is saved inside the effective context folder.
             Files.writeString(mergedDockerPath, mergedContent);
 
             // --- 4. Initialize Docker Client ---
@@ -184,17 +300,23 @@ public class ProblemManagerResource {
             
             try {
                 dockerClient.buildImageCmd()
-                    .withDockerfile(mergedDockerPath.toFile())
+                    .withBaseDirectory(effectiveDockerContextPath.toFile()) // Set the correct build context
+                    .withDockerfile(mergedDockerPath.toFile()) // Specify the Dockerfile to use (Dockerfile.arena)
                     .withTag(imageTag)
                     .exec(buildCallback)
                     .awaitCompletion();
             } catch (Exception e) {
-                 buildLogBuilder.append("FATAL BUILD ERROR: ").append(e.getMessage());
+                 // --- ENHANCED LOGGING FOR FATAL DOCKER CLIENT EXCEPTION ---
+                 buildLogBuilder.append("\n--- FATAL DOCKER CLIENT EXCEPTION ---\n");
+                 buildLogBuilder.append("Error completing build command: ").append(e.getMessage());
+                 System.err.println("Fatal build exception: " + e.getMessage());
+                 e.printStackTrace();
             }
 
             fullLog += "--- BUILD OUTPUT ---\n" + buildLogBuilder.toString();
             
-            if (buildLogBuilder.toString().contains("FATAL BUILD ERROR")) {
+            // Check for explicit fatal error messages
+            if (buildLogBuilder.toString().contains("FATAL BUILD ERROR") || buildLogBuilder.toString().contains("FATAL DOCKER CLIENT EXCEPTION")) {
                  return new ResponseObject<>(fullLog, false, "Docker build failed. See output.");
             }
 
@@ -226,6 +348,7 @@ public class ProblemManagerResource {
             // Start capturing logs asynchronously
             LogCaptureCallback logCallback = new LogCaptureCallback();
 
+            // Execute log capture and wait for container to finish
             dockerClient.logContainerCmd(containerId)
                 .withStdOut(true)
                 .withStdErr(true)
@@ -235,29 +358,12 @@ public class ProblemManagerResource {
                 .awaitCompletion(); // Wait for log capture to finish
 
             // Capture the exit code (crucial for checking test success)
-            int exitCode = dockerClient.waitContainerCmd(containerId)
-                          .exec(new com.github.dockerjava.core.command.WaitContainerResultCallback())
-                          .awaitStatusCode();
-
-            // Finalize the output string
-            String fullOutput = "--- RUN OUTPUT ---\n" + runLogBuilder.toString();
-            fullOutput += String.format("\n--- RUN STATUS ---\nContainer exited with status code: %d\n", exitCode);
-            // Execute log capture and wait for container to finish
-            dockerClient.logContainerCmd(containerId)
-                .withStdOut(true)
-                .withStdErr(true)
-                .withFollowStream(true)
-                .withTailAll()
-                .exec(logCallback)
-                .awaitCompletion();
-            
-            fullLog += "--- RUN OUTPUT ---\n" + runLogBuilder.toString();
-            
-            // Capture the exit status code
             statusCode = dockerClient.waitContainerCmd(containerId)
                                      .exec(new WaitContainerResultCallback())
                                      .awaitStatusCode(60, TimeUnit.SECONDS); // Wait up to 60s
-            
+
+            // Finalize the output string
+            fullLog += "--- RUN OUTPUT ---\n" + runLogBuilder.toString();
             fullLog += String.format("\n--- RUN STATUS ---\nContainer exited with status code: %d\n", statusCode);
 
 
@@ -266,7 +372,7 @@ public class ProblemManagerResource {
             boolean testSuccessful = (statusCode != null && statusCode == 0);
 
             // 8. Update Metadata
-            SourceProblem problem = persistence.findSourceProblem(problemId);
+            problem = persistence.findSourceProblem(problemId);
             if (problem != null && testSuccessful) {
                 problem.isTested = true;
                 persistence.saveSourceProblem(problem);
@@ -371,4 +477,3 @@ public class ProblemManagerResource {
         }
     }
 }
-

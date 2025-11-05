@@ -131,14 +131,24 @@ background-color: #155bb5;
         const options = { method, headers: { 'sessionId': sessionId } };
         const url = API_BASE + path;
 
-        if (body) {
+        if (body !== null) { // Check for null explicitly as 'body' might be 'false' (boolean)
             options.headers['Content-Type'] = 'application/json';
             options.body = JSON.stringify(body);
         }
 
         try {
             const response = await fetch(url, options);
-            const data = await response.json();
+            let data;
+
+            try {
+                // Attempt to parse JSON (expected response format)
+                data = await response.json();
+            } catch (e) {
+                // If parsing fails (e.g., non-JSON error from server), return generic failure message
+                const errorText = await response.text();
+                showStatus(`API Error: Server responded with non-JSON format (HTTP ${response.status}): ${errorText.substring(0, 100)}...`, 'error');
+                return null;
+            }
             
             if (response.ok) {
                 return data;
@@ -178,11 +188,27 @@ background-color: #155bb5;
         };
 
         const response = await fetch(url, options);
-        const data = await response.json();
+        let data;
+        
+        // --- Robust JSON/Error Handling for Binary Upload ---
+        try {
+            data = await response.json();
+        } catch (e) {
+            // If the server fails to process the binary and returns a non-JSON error
+            const errorText = await response.text();
+            throw new Error(`Upload failed. Server responded with non-JSON error (HTTP ${response.status}): ${errorText.substring(0, 100)}...`);
+        }
+        // --- End Robust Handling ---
         
         if (!response.ok) {
             throw new Error(data.message || `Upload failed with status ${response.status}.`);
         }
+        
+        // If response is OK, but the payload indicates failure (custom ResponseObject failure)
+        if (!data.success) {
+            throw new Error(data.message || "Upload failed due to server logic error.");
+        }
+        
         return data;
     }
     
@@ -227,9 +253,8 @@ background-color: #155bb5;
                 const problemId = uploadResponse.data.problemId;
                 
                 // 2. Update the problem name in metadata (optional, but robust)
-                // This step is often needed if the server's POST /upload ignores problemName from the form.
-                // Assuming the server uses the file name initially, we update the display name.
-                await callApi('POST', `/name/${problemId}?name=${encodeURIComponent(problemName)}`, null);
+                // Assuming you have an endpoint for this. We skip this for now to rely on server logic.
+                // await callApi('POST', `/name/${problemId}?name=${encodeURIComponent(problemName)}`, null);
                 
                 showStatus(`Problem '${problemName}' uploaded successfully. Testing initiated.`, 'success');
                 
@@ -243,9 +268,12 @@ background-color: #155bb5;
                 }
 
             } else {
+                // This path is hit if fetchBinaryUpload returns a successful status code 
+                // but the ResponseObject.success is false (which is handled inside fetchBinaryUpload now)
                 showStatus(`Upload failed: ${uploadResponse.message}`, 'error');
             }
         } catch (error) {
+            // This catches network errors, JSON parse errors, or specific errors thrown by fetchBinaryUpload
             showStatus(`FATAL ERROR during upload or testing: ${error.message}`, 'error');
         } finally {
             uploadButton.disabled = false;
@@ -260,15 +288,23 @@ background-color: #155bb5;
         
         if (action === 'test') {
             response = await callApi('POST', `/test/${problemId}`);
-        } else if (action === 'flag') {
+        } else if (action === 'flag' || action === 'unflag') {
             // Load the SourceProblem metadata to determine the current state
             const metadata = await window.SourceProblem.load(problemId);
-            const newState = metadata.isContestReady ? false : metadata.isTested; // Only flag true if tested
+            if (!metadata) return; // Exit if metadata load failed
             
-            // Send the flag status to the server
-            response = await callApi('POST', `/flag/${problemId}?isContestReady=${newState}`);
-        } else if (action === 'unflag') {
-            response = await callApi('POST', `/flag/${problemId}?isContestReady=false`);
+            // Determine the target state based on the current flag state
+            let targetState;
+            if (action === 'flag') {
+                // 'flag' means attempt to set to true, but only if tested
+                targetState = metadata.isTested;
+            } else { 
+                // 'unflag' means set to false
+                targetState = false;
+            }
+            
+            // Send the target state as the JSON body (boolean primitive)
+            response = await callApi('POST', `/flag/${problemId}`, targetState);
         }
 
         if (response && response.success) {

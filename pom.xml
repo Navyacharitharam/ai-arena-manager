@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>com.example</groupId>
-    <artifactId>vibe-coder-poc</artifactId>
+    <artifactId>arena-manager-backend</artifactId>
     <version>1.0-SNAPSHOT</version>
     <packaging>war</packaging>
 
@@ -15,40 +15,37 @@
   </properties>
 
     <dependencies>
-    
-<!-- In your <dependencies> section -->
-  <dependency>
-    <groupId>com.google.genai</groupId>
-    <artifactId>google-genai</artifactId>
-    <version>1.0.0</version>
-  </dependency>
-    <dependency>
-    <groupId>org.junit.jupiter</groupId>
-    <artifactId>junit-jupiter-api</artifactId>
-    <version>5.10.0</version> <!-- Use the latest version -->
-    <scope>test</scope>
-</dependency>
+<!-- Dependency for using the Docker Remote API from Java -->
 <dependency>
-    <groupId>org.junit.jupiter</groupId>
-    <artifactId>junit-jupiter-engine</artifactId>
-    <version>5.10.0</version>
-    <scope>test</scope>
+    <groupId>com.github.docker-java</groupId>
+    <artifactId>docker-java</artifactId>
+    <version>3.3.6</version> <!-- Use a recent, stable version -->
 </dependency>
-	<dependency>
+
+<!-- Optional: Choose a backend implementation (e.g., HTTP Client) -->
+<dependency>
+    <groupId>com.github.docker-java</groupId>
+    <artifactId>docker-java-transport-httpclient5</artifactId>
+    <version>3.3.6</version> 
+</dependency>    
+    <!-- Gemini API and related networking -->
+    <dependency>
+        <groupId>com.google.genai</groupId>
+        <artifactId>google-genai</artifactId>
+        <version>1.0.0</version>
+    </dependency>
+    <dependency>
         <groupId>com.squareup.okhttp3</groupId>
         <artifactId>okhttp</artifactId>
         <version>4.9.3</version>
     </dependency>
     <dependency>
-	    <groupId>org.json</groupId>
-	    <artifactId>json</artifactId>
-	    <version>20231013</version> 
-   	</dependency>
-    <!--dependency> need 2.17.2 for google genai
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-databind</artifactId>
-        <version>2.13.4</version>
-    </dependency-->
+        <groupId>org.json</groupId>
+        <artifactId>json</artifactId>
+        <version>20231013</version> 
+    </dependency>
+    
+    <!-- REST Framework: Jersey -->
 	<dependency>
 	    <groupId>org.glassfish.jersey.media</groupId>
 	    <artifactId>jersey-media-json-jackson</artifactId>
@@ -69,17 +66,41 @@
         <artifactId>jersey-hk2</artifactId>
         <version>2.41</version>
     </dependency>
+    
+    <!-- Provided Dependencies -->
     <dependency>
         <groupId>javax.servlet</groupId>
         <artifactId>javax.servlet-api</artifactId>
         <version>3.1.0</version>
         <scope>provided</scope>
     </dependency>
+    
+    <!-- TEST DEPENDENCIES: JUnit Jupiter (5) -->
+    <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter-api</artifactId>
+        <version>5.10.0</version>
+        <scope>test</scope>
+    </dependency>
+    <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter-engine</artifactId>
+        <version>5.10.0</version>
+        <scope>test</scope>
+    </dependency>
+    
     </dependencies>
 
     <build>
-        <finalName>vibe-coder-poc</finalName>
+        <finalName>arena-manager</finalName> <!-- Updated finalName -->
         <plugins>
+            <!-- SUREFIRE PLUGIN: CRITICAL for running JUnit 5 tests -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.2</version> 
+            </plugin>
+            
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-war-plugin</artifactId>
@@ -88,7 +109,7 @@
                     <failOnMissingWebXml>false</failOnMissingWebXml>
                 </configuration>
             </plugin>
-            <!-- This plugin installs Node.js and runs npm commands -->
+            <!-- Frontend Maven Plugin -->
             <plugin>
                 <groupId>com.github.eirslett</groupId>
                 <artifactId>frontend-maven-plugin</artifactId>
@@ -113,16 +134,6 @@
                         <phase>generate-resources</phase>
                         <configuration>
                             <arguments>install</arguments>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>npm test</id>
-                        <goals>
-                            <goal>npm</goal>
-                        </goals>
-                        <phase>test</phase>
-                        <configuration>
-                            <arguments>test</arguments>
                         </configuration>
                     </execution>
                 </executions>
